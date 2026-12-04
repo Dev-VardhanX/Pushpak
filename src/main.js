@@ -10,6 +10,7 @@ gsap.registerPlugin(ScrollTrigger);
 const canvas = document.getElementById('bg-canvas');
 const panelStage = document.getElementById('panel-stage');
 const heroVignette = document.getElementById('hero-vignette');
+const sectionBackdrop = document.getElementById('section-backdrop');
 const progressFill = document.getElementById('progress-fill');
 const navLinks = Array.from(document.querySelectorAll('.nav-link'));
 const navIndicator = document.getElementById('nav-indicator');
@@ -17,6 +18,10 @@ const navCurrentLabel = document.getElementById('nav-current-label');
 const navToggle = document.getElementById('nav-toggle');
 const navMenu = document.getElementById('nav-menu');
 const brandLink = document.querySelector('.brand');
+const hudDots = Array.from(document.querySelectorAll('.hud-dot'));
+const hudPercent = document.getElementById('hud-percent');
+const hudAlt = document.getElementById('hud-alt');
+const scrollCue = document.getElementById('scroll-cue');
 
 const videoModal = document.getElementById('video-modal');
 const videoBackdrop = document.getElementById('video-modal-backdrop');
@@ -54,28 +59,37 @@ function updateNavIndicator(index) {
 
 function updatePanelCrossfade(t) {
   let bestIdx = 0;
-  let bestOpacity = -1;
+  let bestDist = Infinity;
+  let backdropStrength = 0;
+
+  STATION_TS.forEach((center, i) => {
+    const dist = Math.abs(t - center);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = i;
+    }
+  });
 
   panels.forEach((panel, i) => {
     const center = STATION_TS[i];
-    const prevMid = i === 0 ? -1 : (STATION_TS[i - 1] + center) * 0.5;
-    const nextMid = i === STATION_TS.length - 1 ? 2 : (center + STATION_TS[i + 1]) * 0.5;
-
     let opacity = 0;
     let offsetY = 0;
 
-    if (t <= center) {
-      const span = Math.max(0.035, center - prevMid);
-      const local = THREE.MathUtils.clamp((t - prevMid) / span, 0, 1);
-      // Smoothstep fade-in over the second half of the gate transition
-      opacity = i === 0 ? 1 : THREE.MathUtils.smoothstep(local, 0.2, 0.85);
-      offsetY = (1 - opacity) * 14;
+    if (i === 0) {
+      opacity = 1 - THREE.MathUtils.smoothstep(t, 0.015, 0.052);
+      offsetY = -(1 - opacity) * 18;
+    } else if (i === STATION_TS.length - 1) {
+      opacity = THREE.MathUtils.smoothstep(t, 0.915, 0.968);
+      offsetY = (1 - opacity) * 20;
     } else {
-      const span = Math.max(0.035, nextMid - center);
-      const local = THREE.MathUtils.clamp((t - center) / span, 0, 1);
-      // Smoothstep fade-out as you leave the station toward the next gate
-      opacity = i === STATION_TS.length - 1 ? 1 : 1 - THREE.MathUtils.smoothstep(local, 0.15, 0.8);
-      offsetY = -(1 - opacity) * 14;
+      const dist = Math.abs(t - center);
+      opacity = 1 - THREE.MathUtils.smoothstep(dist, 0.02, 0.052);
+      const dir = t < center ? 1 : -1;
+      offsetY = dir * (1 - opacity) * 18;
+    }
+
+    if (i > 0) {
+      backdropStrength = Math.max(backdropStrength, opacity);
     }
 
     const visible = opacity > 0.02;
@@ -83,12 +97,17 @@ function updatePanelCrossfade(t) {
     panel.style.transform = `translate3d(0, ${offsetY.toFixed(1)}px, 0)`;
     panel.style.visibility = visible ? 'visible' : 'hidden';
     panel.classList.toggle('is-active', opacity > 0.5);
-
-    if (opacity > bestOpacity) {
-      bestOpacity = opacity;
-      bestIdx = i;
-    }
   });
+
+  if (sectionBackdrop) {
+    const clampedBackdrop = THREE.MathUtils.clamp(backdropStrength, 0, 1);
+    sectionBackdrop.style.opacity = clampedBackdrop.toFixed(3);
+    sectionBackdrop.style.visibility = clampedBackdrop > 0.015 ? 'visible' : 'hidden';
+  }
+
+  if (heroVignette) {
+    heroVignette.classList.toggle('is-home', t < 0.058);
+  }
 
   setActiveStep(bestIdx);
 }
@@ -101,9 +120,9 @@ function setActiveStep(index) {
     link.classList.toggle('is-active', i === index);
   });
 
-  if (heroVignette) {
-    heroVignette.classList.add('is-home');
-  }
+  hudDots.forEach((dot, i) => {
+    dot.classList.toggle('is-active', i === index);
+  });
 
   if (navCurrentLabel && navLinks[index]) {
     navCurrentLabel.textContent = navLinks[index].textContent.trim();
@@ -116,19 +135,6 @@ requestAnimationFrame(() => {
   updateNavIndicator(0);
   updatePanelCrossfade(0);
 });
-
-function getStepForProgress(t) {
-  let closest = 0;
-  let minDiff = Infinity;
-  for (let i = 0; i < STATION_TS.length; i++) {
-    const diff = Math.abs(t - STATION_TS[i]);
-    if (diff < minDiff) {
-      minDiff = diff;
-      closest = i;
-    }
-  }
-  return closest;
-}
 
 const flightState = { t: 0 };
 const stationMidpoints = [];
@@ -143,6 +149,14 @@ const flightTimeline = gsap.timeline({
       progressFill.style.width = `${(self.progress * 100).toFixed(2)}%`;
       droneScene.setProgress(flightState.t);
       updatePanelCrossfade(flightState.t);
+
+      if (hudPercent) {
+        const pct = String(Math.round(self.progress * 100)).padStart(3, '0');
+        hudPercent.textContent = `${pct}%`;
+      }
+      if (scrollCue) {
+        scrollCue.classList.toggle('is-hidden', self.progress > 0.025);
+      }
     }
   }
 });
@@ -178,7 +192,7 @@ function jumpToStep(idx) {
   const scrollObj = { y: window.scrollY };
   scrollTween = gsap.to(scrollObj, {
     y: targetY,
-    duration: 1.4,
+    duration: 1.35,
     ease: 'power2.inOut',
     onUpdate() {
       window.scrollTo(0, scrollObj.y);
@@ -207,13 +221,29 @@ navToggle.addEventListener('click', () => {
   navToggle.setAttribute('aria-expanded', String(next));
 });
 
-[...navLinks, brandLink].forEach((link) => {
-  link.addEventListener('click', (e) => {
+[...navLinks, brandLink, ...hudDots].forEach((el) => {
+  if (!el) return;
+  el.addEventListener('click', (e) => {
     e.preventDefault();
-    const idx = Number(link.dataset.step || 0);
+    const idx = Number(el.dataset.step || 0);
     jumpToStep(idx);
   });
 });
+
+// Subtle magnetic micro-shift on desktop buttons
+if (window.matchMedia('(pointer: fine)').matches) {
+  document.querySelectorAll('.magnetic').forEach((btn) => {
+    btn.addEventListener('pointermove', (e) => {
+      const rect = btn.getBoundingClientRect();
+      const dx = (e.clientX - (rect.left + rect.width / 2)) * 0.14;
+      const dy = (e.clientY - (rect.top + rect.height / 2)) * 0.18;
+      btn.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+    });
+    btn.addEventListener('pointerleave', () => {
+      btn.style.transform = '';
+    });
+  });
+}
 
 window.addEventListener('pointermove', (e) => {
   const nx = (e.clientX / window.innerWidth) * 2 - 1;
@@ -232,10 +262,20 @@ window.addEventListener('resize', () => {
 });
 
 const clock = new THREE.Clock();
+let lastAltText = '';
 function animate() {
   const delta = Math.min(clock.getDelta(), 0.05);
   const elapsed = clock.elapsedTime;
   droneScene.update(elapsed, delta);
+
+  if (hudAlt) {
+    const altText = `${droneScene.getAltitude().toFixed(1)}M`;
+    if (altText !== lastAltText) {
+      lastAltText = altText;
+      hudAlt.textContent = altText;
+    }
+  }
+
   requestAnimationFrame(animate);
 }
 animate();

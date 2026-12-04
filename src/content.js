@@ -47,7 +47,7 @@ function el(tag, className, text) {
 }
 
 function makeCta(label, href) {
-  const a = el('a', 'cta-btn', label);
+  const a = el('a', 'cta-btn magnetic', label);
   a.href = href;
   a.target = '_blank';
   a.rel = 'noopener noreferrer';
@@ -68,48 +68,13 @@ function toEmbedUrl(youtuUrl) {
   return match ? `https://www.youtube.com/embed/${match[1]}?autoplay=1` : youtuUrl;
 }
 
-function buildHeroArcGraphic() {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('class', 'hero-arc-svg');
-  svg.setAttribute('viewBox', '0 0 260 66');
-  svg.setAttribute('aria-hidden', 'true');
-
-  const path = document.createElementNS(ns, 'path');
-  path.setAttribute('d', 'M 10 38 Q 105 4, 178 24 T 218 54');
-  path.setAttribute('fill', 'none');
-  path.setAttribute('stroke', '#ff2aa8');
-  path.setAttribute('stroke-width', '2.5');
-  path.setAttribute('stroke-linecap', 'round');
-
-  const drone = document.createElementNS(ns, 'path');
-  drone.setAttribute(
-    'd',
-    'M 192 12 L 204 20 M 224 12 L 212 20 M 192 28 L 204 20 M 224 28 L 212 20'
-  );
-  drone.setAttribute('stroke', '#ffffff');
-  drone.setAttribute('stroke-width', '2.4');
-  drone.setAttribute('stroke-linecap', 'round');
-
-  const body = document.createElementNS(ns, 'rect');
-  body.setAttribute('x', '202');
-  body.setAttribute('y', '16');
-  body.setAttribute('width', '12');
-  body.setAttribute('height', '8');
-  body.setAttribute('rx', '3');
-  body.setAttribute('fill', '#ffffff');
-
-  svg.append(path, drone, body);
-  return svg;
-}
-
 function makeSvgIcon(type) {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
   svg.setAttribute('class', 'about-card-icon');
   svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('width', '26');
-  svg.setAttribute('height', '26');
+  svg.setAttribute('width', '22');
+  svg.setAttribute('height', '22');
   svg.setAttribute('aria-hidden', 'true');
 
   if (type === 'drone') {
@@ -150,17 +115,18 @@ function makeSvgIcon(type) {
   return svg;
 }
 
-function buildSectionHeader(eyebrowText, whitePart, magentaPart) {
+function buildSectionHeader(stepNum, eyebrowText, whitePart, silverPart) {
   const frag = document.createDocumentFragment();
 
-  const badgeRow = el('div', 'hero-badge-row about-badge-row');
+  const badgeRow = el('div', 'hero-badge-row');
+  const indexChip = el('span', 'section-index-chip', stepNum);
   const badge = el('span', 'hero-badge');
-  badge.append(el('span', 'hero-badge-dot', '🏆'), el('span', '', eyebrowText));
-  badgeRow.append(badge, el('span', 'hero-badge-line'));
+  badge.append(el('span', 'hero-badge-dot', '◆'), el('span', '', eyebrowText));
+  badgeRow.append(indexChip, badge, el('span', 'hero-badge-line'));
   frag.append(badgeRow);
 
-  const h2 = el('h2', 'about-display-title');
-  h2.append(el('span', 'title-white', whitePart), el('span', 'title-magenta', magentaPart));
+  const h2 = el('h2', 'section-display-title');
+  h2.append(el('span', 'title-platinum', whitePart), el('span', 'title-chrome', silverPart));
   frag.append(h2);
 
   return frag;
@@ -181,14 +147,15 @@ export function mountContentPanels(container, onWatchIntro) {
       panel.classList.add('panel-home');
 
       const topRow = el('div', 'hero-badge-row');
+      const indexChip = el('span', 'section-index-chip', '01');
       const badge = el('span', 'hero-badge');
       badge.append(el('span', 'hero-badge-dot', '✦'), el('span', '', home.badge));
-      topRow.append(badge, el('span', 'hero-badge-line'), buildHeroArcGraphic());
+      topRow.append(indexChip, badge, el('span', 'hero-badge-line'));
 
       const h1 = el('h1', 'home-hero-title');
       h1.append(
-        el('span', 'title-white', home.title_white),
-        el('span', 'title-magenta', home.title_magenta)
+        el('span', 'title-platinum', home.title_white),
+        el('span', 'title-chrome', home.title_magenta)
       );
 
       const sub = el('p', 'hero-tracked-sub', home.subtitle);
@@ -196,8 +163,8 @@ export function mountContentPanels(container, onWatchIntro) {
       const tagRow = el('div', 'hero-pillars');
       const tags = home.tags.split('|').map((s) => s.trim());
       tags.forEach((tag, idx) => {
-        if (idx > 0) tagRow.append(el('span', 'pillar-dot', '•'));
-        tagRow.append(el('span', '', tag));
+        if (idx > 0) tagRow.append(el('span', 'pillar-dot', '/'));
+        tagRow.append(el('span', 'pillar-chip', tag));
       });
 
       const desc = el('p', 'home-meta', home.description);
@@ -219,17 +186,9 @@ export function mountContentPanels(container, onWatchIntro) {
     // 1: About + Objectives
     createPanel(1, (panel) => {
       panel.classList.add('panel-about');
-      panel.append(buildSectionHeader(about.badge, about.title_white, about.title_magenta));
+      panel.append(buildSectionHeader('02', about.badge, about.title_white, about.title_magenta));
 
-      const leadP = el('p', 'about-lead');
-      if (about.lead.startsWith('Drones')) {
-        leadP.append(
-          el('strong', 'about-lead-accent', 'Drones'),
-          document.createTextNode(about.lead.slice(6))
-        );
-      } else {
-        leadP.textContent = about.lead;
-      }
+      const leadP = el('p', 'about-lead', about.lead);
       panel.append(leadP);
 
       const aboutCards = [
@@ -251,16 +210,7 @@ export function mountContentPanels(container, onWatchIntro) {
       panel.append(introGrid);
 
       const objHeading = el('h3', 'about-obj-heading');
-      const firstSpace = about.objectives_heading.indexOf(' ');
-      if (firstSpace !== -1) {
-        objHeading.append(
-          el('span', 'obj-bar', ''),
-          el('strong', '', about.objectives_heading.slice(0, firstSpace)),
-          document.createTextNode(about.objectives_heading.slice(firstSpace))
-        );
-      } else {
-        objHeading.textContent = about.objectives_heading;
-      }
+      objHeading.append(el('span', 'obj-bar', ''), el('span', '', about.objectives_heading));
       panel.append(objHeading);
 
       const objList = el('ul', 'about-check-list');
@@ -274,14 +224,16 @@ export function mountContentPanels(container, onWatchIntro) {
 
     // 2: Event Details
     createPanel(2, (panel) => {
+      panel.classList.add('panel-details');
       panel.append(
-        buildSectionHeader(details.badge, `${details.title_white} `, details.title_magenta)
+        buildSectionHeader('03', details.badge, `${details.title_white} `, details.title_magenta)
       );
 
-      const specGrid = el('div', 'spec-grid');
-      asArray(details.spec).forEach((item) => {
+      const specGrid = el('div', 'spec-grid details-grid');
+      asArray(details.spec).forEach((item, idx) => {
         const [k, v] = item.split('|').map((s) => s.trim());
         const card = el('div', 'spec-card');
+        if (idx === 0) card.classList.add('spec-card-wide');
         card.append(el('span', 'spec-key', k), el('span', 'spec-val', v));
         specGrid.append(card);
       });
@@ -290,8 +242,9 @@ export function mountContentPanels(container, onWatchIntro) {
 
     // 3: Prizes
     createPanel(3, (panel) => {
+      panel.classList.add('panel-prizes');
       panel.append(
-        buildSectionHeader(prizes.badge, `${prizes.title_white} `, prizes.title_magenta),
+        buildSectionHeader('04', prizes.badge, `${prizes.title_white} `, prizes.title_magenta),
         el('p', 'about-lead', prizes.lead)
       );
 
@@ -300,15 +253,20 @@ export function mountContentPanels(container, onWatchIntro) {
         const [position, amount, description, ctaText, ctaUrl] = raw
           .split('|')
           .map((s) => s.trim());
+        const isWin = position === 'WINNER';
+        const isSilver = position === 'FIRST RUNNER';
         const cardEl = el('div', 'prize-card');
-        if (position === 'WINNER') cardEl.classList.add('is-winner');
+        if (isWin) cardEl.classList.add('is-winner');
+        else if (isSilver) cardEl.classList.add('is-silver');
+        else cardEl.classList.add('is-bronze');
+
         const link = el('a', 'prize-link', `${ctaText} →`);
         link.href = ctaUrl;
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
 
         cardEl.append(
-          el('div', 'prize-icon', position === 'WINNER' ? '🏆' : '🏅'),
+          el('div', 'prize-tier-tag', isWin ? '01 // GRAND' : isSilver ? '02 // SILVER' : '03 // BRONZE'),
           el('div', 'prize-pos', position),
           el('div', 'prize-amt', amount),
           el('div', 'prize-desc', description),
@@ -321,8 +279,10 @@ export function mountContentPanels(container, onWatchIntro) {
 
     // 4: Guidelines
     createPanel(4, (panel) => {
+      panel.classList.add('panel-guidelines');
       panel.append(
         buildSectionHeader(
+          '05',
           guidelines.badge,
           `${guidelines.title_white} `,
           guidelines.title_magenta
@@ -330,9 +290,12 @@ export function mountContentPanels(container, onWatchIntro) {
       );
 
       const grid = el('div', 'rules-grid');
-      asArray(guidelines.rule).forEach((rule) => {
+      asArray(guidelines.rule).forEach((rule, idx) => {
         const card = el('div', 'rule-card');
-        card.append(el('p', 'rule-text', rule));
+        card.append(
+          el('span', 'rule-num', `0${idx + 1}`),
+          el('p', 'rule-text', rule)
+        );
         grid.append(card);
       });
 
@@ -349,8 +312,9 @@ export function mountContentPanels(container, onWatchIntro) {
 
     // 5: Team
     createPanel(5, (panel) => {
+      panel.classList.add('panel-team');
       panel.append(
-        buildSectionHeader(team.badge, `${team.title_white} `, team.title_magenta)
+        buildSectionHeader('06', team.badge, `${team.title_white} `, team.title_magenta)
       );
       if (team.quote) {
         panel.append(el('blockquote', 'panel-quote', team.quote));
@@ -358,10 +322,18 @@ export function mountContentPanels(container, onWatchIntro) {
       const grid = el('div', 'team-grid');
       asArray(team.member).forEach((raw) => {
         const [name, role, affiliation] = raw.split('|').map((s) => s.trim());
+        const initials = name
+          .split(/\s+/)
+          .filter(Boolean)
+          .slice(0, 2)
+          .map((part) => part[0])
+          .join('')
+          .toUpperCase();
         const card = el('div', 'team-card');
         card.append(
-          el('h3', 'team-name', name),
+          el('div', 'team-avatar', initials),
           el('p', 'team-role', role),
+          el('h3', 'team-name', name),
           el('p', 'team-aff', affiliation)
         );
         grid.append(card);
@@ -371,8 +343,10 @@ export function mountContentPanels(container, onWatchIntro) {
 
     // 6: Register
     createPanel(6, (panel) => {
+      panel.classList.add('panel-register');
       panel.append(
         buildSectionHeader(
+          '07',
           register.badge,
           `${register.title_white} `,
           register.title_magenta
@@ -392,12 +366,7 @@ export function mountContentPanels(container, onWatchIntro) {
       panel.append(regRow);
 
       const contactTitle = el('h3', 'about-obj-heading');
-      const sp = register.contact_heading.indexOf(' ');
-      contactTitle.append(
-        el('span', 'obj-bar', ''),
-        el('strong', '', register.contact_heading.slice(0, sp)),
-        document.createTextNode(register.contact_heading.slice(sp))
-      );
+      contactTitle.append(el('span', 'obj-bar', ''), el('span', '', register.contact_heading));
       panel.append(contactTitle);
 
       const box = el('div', 'contact-grid');
