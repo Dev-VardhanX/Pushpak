@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="/favicon.ico" />
+    <title>Pushpak</title>
+  </head>
+  <body>
+    <canvas id="bg-canvas" aria-hidden="true"></canvas>
+
+    <header class="navbar" id="navbar">
+      <div class="navbar-inner">
+        <a href="#step-home" class="brand" data-step="0">PUSHPAK</a>
+
+        <button
+          id="nav-toggle"
+          class="nav-toggle"
+          type="button"
+          aria-label="Toggle navigation menu"
+          aria-expanded="false"
+          aria-controls="nav-menu"
+        >
+          <span></span>
+          <span></span>
+          <span></span>
+        </button>
+
+        <nav id="nav-menu" class="nav-menu" aria-label="Primary">
+          <a href="#step-home" class="nav-link is-active" data-step="0">Home</a>
+          <a href="#step-about" class="nav-link" data-step="1">About + Objectives</a>
+          <a href="#step-details" class="nav-link" data-step="2">Event Details</a>
+          <a href="#step-prizes" class="nav-link" data-step="3">Prizes</a>
+          <a href="#step-guidelines" class="nav-link" data-step="4">Guidelines</a>
+          <a href="#step-team" class="nav-link" data-step="5">Team</a>
+          <a href="#step-register" class="nav-link" data-step="6">Register</a>
+        </nav>
+      </div>
+
+      <div class="progress-track" aria-hidden="true">
+        <div class="progress-fill" id="progress-fill"></div>
+      </div>
+    </header>
+
+    <aside id="panel-stage" class="panel-stage" aria-live="polite"></aside>
+
+    <main id="scroll-track" class="scroll-track">
+      <section id="step-home" class="scroll-step" data-step="0" aria-label="Home"></section>
+      <section id="step-about" class="scroll-step" data-step="1" aria-label="About and Objectives"></section>
+      <section id="step-details" class="scroll-step" data-step="2" aria-label="Event Details"></section>
+      <section id="step-prizes" class="scroll-step" data-step="3" aria-label="Prizes"></section>
+      <section id="step-guidelines" class="scroll-step" data-step="4" aria-label="Guidelines"></section>
+      <section id="step-team" class="scroll-step" data-step="5" aria-label="Team"></section>
+      <section id="step-register" class="scroll-step" data-step="6" aria-label="Register"></section>
+    </main>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
