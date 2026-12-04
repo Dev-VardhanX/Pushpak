@@ -60,8 +60,8 @@ body {
   pointer-events: none;
   opacity: 0;
   visibility: hidden;
-  background: radial-gradient(circle at 50% 42%, rgba(14, 14, 19, 0.62) 0%, rgba(5, 5, 8, 0.86) 100%);
-  backdrop-filter: blur(20px) saturate(110%);
+  background: radial-gradient(circle at 50% 42%, rgba(9, 9, 13, 0.38) 0%, rgba(5, 5, 8, 0.64) 100%);
+  backdrop-filter: blur(8px) saturate(105%);
   will-change: opacity;
 }
 
@@ -353,7 +353,7 @@ body {
 }
 
 .scroll-step {
-  height: 175vh;
+  height: 260vh;
   width: 100%;
 }
 
@@ -364,7 +364,7 @@ body {
   bottom: 24px;
   left: 50%;
   transform: translateX(-50%);
-  width: min(1120px, calc(100vw - 144px));
+  width: min(960px, calc(100vw - 144px));
   z-index: 20;
   pointer-events: none;
   display: flex;
@@ -584,9 +584,9 @@ body {
 }
 
 .about-trio-card {
-  padding: 20px 18px;
-  border-radius: 18px;
-  background: linear-gradient(160deg, rgba(34, 34, 41, 0.84) 0%, rgba(12, 12, 16, 0.92) 100%);
+  padding: 15px 14px;
+  border-radius: 16px;
+  background: linear-gradient(160deg, rgba(24, 24, 30, 0.78) 0%, rgba(10, 10, 14, 0.88) 100%);
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-top-color: rgba(255, 255, 255, 0.3);
   box-shadow: 0 16px 36px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.12);
@@ -594,7 +594,7 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .about-card-icon {
@@ -836,12 +836,12 @@ body {
 }
 
 .prize-card {
-  padding: 26px 20px;
+  padding: 20px 16px;
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 9px;
+  gap: 7px;
 }
 
 .prize-card.is-silver {

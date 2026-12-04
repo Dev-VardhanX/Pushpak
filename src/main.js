@@ -76,16 +76,16 @@ function updatePanelCrossfade(t) {
     let offsetY = 0;
 
     if (i === 0) {
-      opacity = 1 - THREE.MathUtils.smoothstep(t, 0.015, 0.052);
-      offsetY = -(1 - opacity) * 18;
+      opacity = 1 - THREE.MathUtils.smoothstep(t, 0.005, 0.025);
+      offsetY = -(1 - opacity) * 20;
     } else if (i === STATION_TS.length - 1) {
-      opacity = THREE.MathUtils.smoothstep(t, 0.915, 0.968);
+      opacity = THREE.MathUtils.smoothstep(t, 0.955, 0.985);
       offsetY = (1 - opacity) * 20;
     } else {
       const dist = Math.abs(t - center);
-      opacity = 1 - THREE.MathUtils.smoothstep(dist, 0.02, 0.052);
+      opacity = 1 - THREE.MathUtils.smoothstep(dist, 0.008, 0.028);
       const dir = t < center ? 1 : -1;
-      offsetY = dir * (1 - opacity) * 18;
+      offsetY = dir * (1 - opacity) * 20;
     }
 
     if (i > 0) {
@@ -106,7 +106,7 @@ function updatePanelCrossfade(t) {
   }
 
   if (heroVignette) {
-    heroVignette.classList.toggle('is-home', t < 0.058);
+    heroVignette.classList.toggle('is-home', t < 0.025);
   }
 
   setActiveStep(bestIdx);
@@ -162,18 +162,18 @@ const flightTimeline = gsap.timeline({
 });
 
 stationMidpoints.push(0);
-flightTimeline.to(flightState, { t: STATION_TS[0], duration: 0.35 });
+flightTimeline.to(flightState, { t: STATION_TS[0], duration: 0.12 });
 
 for (let i = 1; i < STATION_TS.length; i++) {
   const targetT = STATION_TS[i];
   flightTimeline.to(flightState, {
     t: targetT,
-    duration: 1.25,
-    ease: 'power1.inOut'
+    duration: 2.2,
+    ease: 'none'
   });
 
   const holdStart = flightTimeline.duration();
-  const holdDur = i === STATION_TS.length - 1 ? 0.35 : 0.55;
+  const holdDur = i === STATION_TS.length - 1 ? 0.14 : 0.18;
   flightTimeline.to(flightState, { t: targetT, duration: holdDur });
   const holdEnd = flightTimeline.duration();
 
@@ -182,8 +182,12 @@ for (let i = 1; i < STATION_TS.length; i++) {
 
 const totalTimelineDuration = flightTimeline.duration();
 let scrollTween = null;
+let wheelScrollActive = false;
+let wheelTargetY = window.scrollY;
+const WHEEL_SENSITIVITY = 0.42;
 
 function jumpToStep(idx) {
+  wheelScrollActive = false;
   const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
   const ratio = (stationMidpoints[idx] ?? 0) / totalTimelineDuration;
   const targetY = Math.min(Math.max(0, maxScroll * ratio), maxScroll);
@@ -196,6 +200,7 @@ function jumpToStep(idx) {
     ease: 'power2.inOut',
     onUpdate() {
       window.scrollTo(0, scrollObj.y);
+      wheelTargetY = scrollObj.y;
     }
   });
 
@@ -204,11 +209,33 @@ function jumpToStep(idx) {
 
 window.addEventListener(
   'wheel',
-  () => {
-    if (scrollTween) scrollTween.kill();
+  (e) => {
+    if (e.ctrlKey || (videoModal && !videoModal.hidden)) return;
+    if (scrollTween) {
+      scrollTween.kill();
+      scrollTween = null;
+    }
+
+    e.preventDefault();
+
+    let dy = e.deltaY;
+    if (e.deltaMode === 1) dy *= 36;
+    else if (e.deltaMode === 2) dy *= window.innerHeight;
+
+    const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+    const baseY = wheelScrollActive ? wheelTargetY : window.scrollY;
+    wheelTargetY = THREE.MathUtils.clamp(baseY + dy * WHEEL_SENSITIVITY, 0, maxScroll);
+    wheelScrollActive = true;
   },
-  { passive: true }
+  { passive: false }
 );
+
+window.addEventListener('pointerdown', () => {
+  wheelScrollActive = false;
+});
+window.addEventListener('keydown', () => {
+  wheelScrollActive = false;
+});
 
 function closeMobileMenu() {
   navMenu.classList.remove('is-open');
@@ -266,6 +293,16 @@ let lastAltText = '';
 function animate() {
   const delta = Math.min(clock.getDelta(), 0.05);
   const elapsed = clock.elapsedTime;
+
+  if (wheelScrollActive) {
+    const nextY = THREE.MathUtils.damp(window.scrollY, wheelTargetY, 10.0, delta);
+    window.scrollTo(0, nextY);
+    if (Math.abs(wheelTargetY - nextY) < 0.5) {
+      window.scrollTo(0, wheelTargetY);
+      wheelScrollActive = false;
+    }
+  }
+
   droneScene.update(elapsed, delta);
 
   if (hudAlt) {

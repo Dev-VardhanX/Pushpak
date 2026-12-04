@@ -2,11 +2,11 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 
-const GATE_TS = [0.08, 0.24, 0.4, 0.56, 0.72];
+const GATE_TS = [0.055, 0.105, 0.215, 0.265, 0.375, 0.425, 0.535, 0.585, 0.695, 0.745, 0.87, 0.93];
 export const STATION_TS = [0.0, 0.16, 0.32, 0.48, 0.64, 0.8, 1.0];
 
-const MAX_ROLL_RAD = THREE.MathUtils.degToRad(20);
-const MAX_PITCH_RAD = THREE.MathUtils.degToRad(10);
+const MAX_ROLL_RAD = THREE.MathUtils.degToRad(24);
+const MAX_PITCH_RAD = THREE.MathUtils.degToRad(12);
 
 function buildPbrGrassField(curve, isMobile, maxAniso) {
   const group = new THREE.Group();
@@ -17,7 +17,7 @@ function buildPbrGrassField(curve, isMobile, maxAniso) {
     const tex = texLoader.load(url);
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(36, 36);
+    tex.repeat.set(84, 84);
     tex.anisotropy = isMobile ? 2 : Math.min(8, maxAniso);
     if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
@@ -51,19 +51,20 @@ function buildPbrGrassField(curve, isMobile, maxAniso) {
       .replace(
         '#include <dithering_fragment>',
         `#include <dithering_fragment>
-        float distFromCourse = length(vGroundWorldPos.xz - vec2(0.0, -130.0));
-        float edgeFade = 1.0 - smoothstep(145.0, 275.0, distFromCourse);
+        vec2 relGround = (vGroundWorldPos.xz - vec2(0.0, -310.0)) * vec2(1.45, 0.72);
+        float distFromCourse = length(relGround);
+        float edgeFade = 1.0 - smoothstep(260.0, 440.0, distFromCourse);
         gl_FragColor.a *= edgeFade;`
       );
   };
 
-  const grassPlane = new THREE.Mesh(new THREE.PlaneGeometry(640, 640), grassMat);
+  const grassPlane = new THREE.Mesh(new THREE.PlaneGeometry(1500, 1500), grassMat);
   grassPlane.rotation.x = -Math.PI / 2;
-  grassPlane.position.set(0, groundY, -130);
+  grassPlane.position.set(0, groundY, -310);
   group.add(grassPlane);
 
   const guidePts = [];
-  const samples = isMobile ? 48 : 80;
+  const samples = isMobile ? 110 : 180;
   const up = new THREE.Vector3(0, 1, 0);
   for (let i = 0; i < samples; i += 2) {
     const pt = curve.getPointAt(i / samples);
@@ -370,7 +371,7 @@ export function createDroneScene(canvas, onModelError) {
     isMobile ? 58 : 48,
     window.innerWidth / window.innerHeight,
     0.1,
-    850
+    1200
   );
 
   const hemiLight = new THREE.HemisphereLight('#e4e4e7', '#52525b', 0.95);
@@ -392,23 +393,23 @@ export function createDroneScene(canvas, onModelError) {
 
   const curve = new THREE.CatmullRomCurve3(
     [
-      new THREE.Vector3(0, 3.4, 30),
-      new THREE.Vector3(5.5, 4.8, 4),
-      new THREE.Vector3(11.5, 6.2, -22),
-      new THREE.Vector3(16.0, 8.0, -52),
-      new THREE.Vector3(11.0, 9.2, -80),
-      new THREE.Vector3(1.5, 7.6, -110),
-      new THREE.Vector3(-9.5, 6.2, -138),
-      new THREE.Vector3(-16.0, 8.4, -168),
-      new THREE.Vector3(-10.5, 9.6, -196),
-      new THREE.Vector3(1.0, 7.0, -226),
-      new THREE.Vector3(6.5, 4.6, -252),
-      new THREE.Vector3(2.8, 1.4, -274),
-      new THREE.Vector3(0, -2.5, -290)
+      new THREE.Vector3(0, 3.6, 40),
+      new THREE.Vector3(14, 6.4, -18),
+      new THREE.Vector3(30, 9.8, -78),
+      new THREE.Vector3(24, 13.4, -142),
+      new THREE.Vector3(2, 10.6, -206),
+      new THREE.Vector3(-24, 7.2, -268),
+      new THREE.Vector3(-34, 11.4, -332),
+      new THREE.Vector3(-14, 15.2, -396),
+      new THREE.Vector3(20, 12.6, -460),
+      new THREE.Vector3(28, 7.6, -522),
+      new THREE.Vector3(10, 4.4, -580),
+      new THREE.Vector3(-2, 1.4, -626),
+      new THREE.Vector3(0, -2.5, -660)
     ],
     false,
     'catmullrom',
-    0.45
+    0.48
   );
 
   const { group: grassField, groundY } = buildPbrGrassField(
