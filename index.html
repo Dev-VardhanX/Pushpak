@@ -8,10 +8,23 @@
   </head>
   <body>
     <canvas id="bg-canvas" aria-hidden="true"></canvas>
+    <div class="hero-vignette" id="hero-vignette" aria-hidden="true"></div>
 
     <header class="navbar" id="navbar">
       <div class="navbar-inner">
-        <a href="#step-home" class="brand" data-step="0">PUSHPAK</a>
+        <a href="#step-home" class="brand" data-step="0">
+          <svg class="brand-drone-icon" viewBox="0 0 36 24" width="28" height="19" aria-hidden="true">
+            <path d="M4 5L12 10M32 5L24 10M4 19L12 14M32 19L24 14" stroke="#ff2aa8" stroke-width="2.4" stroke-linecap="round"/>
+            <rect x="13" y="8" width="10" height="8" rx="3" fill="#ff2aa8"/>
+            <circle cx="4" cy="5" r="2.2" fill="#e2e8f0"/>
+            <circle cx="32" cy="5" r="2.2" fill="#e2e8f0"/>
+            <circle cx="4" cy="19" r="2.2" fill="#e2e8f0"/>
+            <circle cx="32" cy="19" r="2.2" fill="#e2e8f0"/>
+          </svg>
+          <span>PUSHPAK</span>
+        </a>
+
+        <span class="nav-current-label" id="nav-current-label">Home</span>
 
         <button
           id="nav-toggle"
@@ -23,18 +36,28 @@
         >
           <span></span>
           <span></span>
-          <span></span>
         </button>
 
         <nav id="nav-menu" class="nav-menu" aria-label="Primary">
+          <span class="nav-indicator" id="nav-indicator" aria-hidden="true"></span>
           <a href="#step-home" class="nav-link is-active" data-step="0">Home</a>
-          <a href="#step-about" class="nav-link" data-step="1">About + Objectives</a>
-          <a href="#step-details" class="nav-link" data-step="2">Event Details</a>
+          <a href="#step-about" class="nav-link" data-step="1">About</a>
+          <a href="#step-details" class="nav-link" data-step="2">Details</a>
           <a href="#step-prizes" class="nav-link" data-step="3">Prizes</a>
           <a href="#step-guidelines" class="nav-link" data-step="4">Guidelines</a>
           <a href="#step-team" class="nav-link" data-step="5">Team</a>
           <a href="#step-register" class="nav-link" data-step="6">Register</a>
         </nav>
+
+        <a
+          id="nav-register-cta"
+          class="nav-cta-btn"
+          href="https://unstop.com/o/SDlYQos?lb=xVIQ5sU&utm_medium=Share&utm_source=taranguj8820&utm_campaign=Competitions"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Register Now →
+        </a>
       </div>
 
       <div class="progress-track" aria-hidden="true">
@@ -44,12 +67,19 @@
 
     <aside id="panel-stage" class="panel-stage" aria-live="polite"></aside>
 
-    <div class="model-credit">
-      3D Drone:
-      <a href="https://poly.pizza/m/DNbUoMtG3H" target="_blank" rel="noopener noreferrer">
-        "Drone" by NateGazzard
-      </a>
-      (<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener noreferrer">CC BY 3.0</a>)
+    <div class="video-modal" id="video-modal" hidden>
+      <div class="video-modal-backdrop" id="video-modal-backdrop"></div>
+      <div class="video-modal-dialog" role="dialog" aria-modal="true" aria-label="Pushpak Intro Video">
+        <button class="video-modal-close" id="video-modal-close" type="button" aria-label="Close video">×</button>
+        <div class="video-frame-wrap">
+          <iframe
+            id="video-modal-iframe"
+            title="Pushpak Intro Video"
+            allow="autoplay; encrypted-media; picture-in-picture"
+            allowfullscreen
+          ></iframe>
+        </div>
+      </div>
     </div>
 
     <main id="scroll-track" class="scroll-track">

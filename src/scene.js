@@ -1,9 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 
 const GATE_TS = [0.08, 0.24, 0.4, 0.56, 0.72];
 export const STATION_TS = [0.0, 0.16, 0.32, 0.48, 0.64, 0.8, 1.0];
@@ -11,66 +8,104 @@ export const STATION_TS = [0.0, 0.16, 0.32, 0.48, 0.64, 0.8, 1.0];
 const MAX_ROLL_RAD = THREE.MathUtils.degToRad(20);
 const MAX_PITCH_RAD = THREE.MathUtils.degToRad(10);
 
-// Dusk sky dome: deep twilight blue zenith fading into sunset orange haze at the horizon
-function buildDuskSkyDome(isMobile) {
-  const segs = isMobile ? 16 : 32;
-  const geo = new THREE.SphereGeometry(540, segs, Math.floor(segs * 0.65));
-  const mat = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    uniforms: {
-      zenithColor: { value: new THREE.Color('#060b22') },
-      upperSkyColor: { value: new THREE.Color('#132452') },
-      duskVioletColor: { value: new THREE.Color('#5a3756') },
-      horizonColor: { value: new THREE.Color('#c86442') },
-      sunDir: { value: new THREE.Vector3(0.28, 0.07, -0.95).normalize() }
-    },
-    vertexShader: `
-      varying vec3 vDir;
-      void main() {
-        vDir = normalize(position);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
-      uniform vec3 zenithColor;
-      uniform vec3 upperSkyColor;
-      uniform vec3 duskVioletColor;
-      uniform vec3 horizonColor;
-      uniform vec3 sunDir;
-      varying vec3 vDir;
-      void main() {
-        vec3 dir = normalize(vDir);
-        float y = clamp(dir.y, -0.25, 1.0);
-        float t1 = smoothstep(-0.04, 0.14, y);
-        float t2 = smoothstep(0.12, 0.40, y);
-        float t3 = smoothstep(0.38, 0.86, y);
+// Real PBR grass ground that fades smoothly at its outer radius into the photographic 360° HDRI horizon
+function buildPbrGrassField(curve, isMobile, maxAniso) {
+  const group = new THREE.Group();
+  const groundY = -11.5;
 
-        vec3 col = mix(horizonColor, duskVioletColor, t1);
-        col = mix(col, upperSkyColor, t2);
-        col = mix(col, zenithColor, t3);
+  const texLoader = new THREE.TextureLoader();
+  const loadTex = (url, isColor) => {
+    const tex = texLoader.load(url);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(36, 36);
+    tex.anisotropy = isMobile ? 2 : Math.min(8, maxAniso);
+    if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
 
-        float sunAmt = max(dot(dir, normalize(sunDir)), 0.0);
-        col += vec3(0.95, 0.48, 0.2) * pow(sunAmt, 12.0) * 0.4;
-        col += vec3(0.98, 0.72, 0.4) * pow(sunAmt, 70.0) * 0.34;
+  const diffMap = loadTex('/textures/grass_diff.jpg', true);
+  const norMap = loadTex('/textures/grass_nor.jpg', false);
+  const roughMap = loadTex('/textures/grass_rough.jpg', false);
 
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `
+  const grassMat = new THREE.MeshStandardMaterial({
+    map: diffMap,
+    normalMap: norMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: roughMap,
+    roughness: 0.92,
+    metalness: 0.02,
+    color: new THREE.Color('#7f9474'),
+    transparent: true
   });
-  return new THREE.Mesh(geo, mat);
+
+  // Smooth radial edge fade so the 3D grass field melts seamlessly into the 360° HDRI ground & treeline
+  grassMat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vGroundWorldPos;'
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        '#include <worldpos_vertex>\nvGroundWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;'
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vGroundWorldPos;'
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `#include <dithering_fragment>
+        float distFromCourse = length(vGroundWorldPos.xz - vec2(0.0, -130.0));
+        float edgeFade = 1.0 - smoothstep(145.0, 275.0, distFromCourse);
+        gl_FragColor.a *= edgeFade;`
+      );
+  };
+
+  const grassPlane = new THREE.Mesh(new THREE.PlaneGeometry(640, 640), grassMat);
+  grassPlane.rotation.x = -Math.PI / 2;
+  grassPlane.position.set(0, groundY, -130);
+  group.add(grassPlane);
+
+  // Subtle chalk-white dashed drone course boundary on the real grass
+  const guidePts = [];
+  const samples = isMobile ? 48 : 80;
+  const up = new THREE.Vector3(0, 1, 0);
+  for (let i = 0; i < samples; i += 2) {
+    const pt = curve.getPointAt(i / samples);
+    const ptN = curve.getPointAt((i + 1) / samples);
+    const tan = curve.getTangentAt(i / samples);
+    const flatTan = new THREE.Vector3(tan.x, 0, tan.z).normalize();
+    const right = new THREE.Vector3().crossVectors(flatTan, up).normalize();
+
+    const pL = new THREE.Vector3(pt.x, groundY + 0.04, pt.z).addScaledVector(right, -4.3);
+    const pR = new THREE.Vector3(pt.x, groundY + 0.04, pt.z).addScaledVector(right, 4.3);
+    const pLN = new THREE.Vector3(ptN.x, groundY + 0.04, ptN.z).addScaledVector(right, -4.3);
+    const pRN = new THREE.Vector3(ptN.x, groundY + 0.04, ptN.z).addScaledVector(right, 4.3);
+    guidePts.push(pL, pLN, pR, pRN);
+  }
+  const guideLines = new THREE.LineSegments(
+    new THREE.BufferGeometry().setFromPoints(guidePts),
+    new THREE.LineBasicMaterial({ color: '#e2e8f0', transparent: true, opacity: 0.28 })
+  );
+  group.add(guideLines);
+
+  return { group, groundY };
 }
 
-function createCircleGlowTexture() {
-  const size = 64;
+function createGlowSpriteTexture(innerColor, outerColor) {
+  const size = 128;
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d');
-  const grad = ctx.createRadialGradient(32, 32, 1, 32, 32, 30);
-  grad.addColorStop(0, 'rgba(255,255,255,1)');
-  grad.addColorStop(0.35, 'rgba(255,255,255,0.65)');
-  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  const grad = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+  grad.addColorStop(0, innerColor);
+  grad.addColorStop(0.32, outerColor);
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
   const tex = new THREE.CanvasTexture(c);
@@ -78,460 +113,128 @@ function createCircleGlowTexture() {
   return tex;
 }
 
-// Stars distributed higher up in the sky dome
-function buildStars(isMobile, glowTex) {
-  const count = isMobile ? 220 : 650;
-  const positions = new Float32Array(count * 3);
-  const colors = new Float32Array(count * 3);
-
-  for (let i = 0; i < count; i++) {
-    const theta = Math.random() * Math.PI * 2;
-    const u = 0.12 + Math.pow(Math.random(), 0.78) * 0.87;
-    const rXZ = Math.sqrt(1 - u * u);
-    const radius = 470;
-
-    positions[i * 3] = Math.cos(theta) * rXZ * radius;
-    positions[i * 3 + 1] = u * radius;
-    positions[i * 3 + 2] = Math.sin(theta) * rXZ * radius;
-
-    const brightness = THREE.MathUtils.smoothstep(u, 0.12, 0.28) * (0.72 + Math.random() * 0.28);
-    const tint = Math.random() > 0.7 ? [1.0, 0.92, 0.8] : [0.9, 0.95, 1.0];
-    colors[i * 3] = tint[0] * brightness;
-    colors[i * 3 + 1] = tint[1] * brightness;
-    colors[i * 3 + 2] = tint[2] * brightness;
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-
-  const mat = new THREE.PointsMaterial({
-    map: glowTex,
-    size: isMobile ? 4.0 : 4.4,
-    sizeAttenuation: false,
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.92,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending
-  });
-  return new THREE.Points(geo, mat);
-}
-
-// Soft radial cloud sprite texture
-function createCloudSpriteTexture() {
-  const size = 256;
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d');
-
-  ctx.clearRect(0, 0, size, size);
-  const puffs = [
-    { x: 128, y: 128, r: 96, a: 0.42 },
-    { x: 84, y: 136, r: 70, a: 0.32 },
-    { x: 172, y: 136, r: 68, a: 0.32 },
-    { x: 112, y: 102, r: 64, a: 0.28 },
-    { x: 152, y: 108, r: 60, a: 0.26 }
-  ];
-
-  puffs.forEach(({ x, y, r, a }) => {
-    const grad = ctx.createRadialGradient(x, y, 4, x, y, r);
-    grad.addColorStop(0, `rgba(255, 224, 206, ${a})`);
-    grad.addColorStop(0.45, `rgba(224, 174, 184, ${a * 0.55})`);
-    grad.addColorStop(1, 'rgba(180, 140, 170, 0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-  });
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function buildSoftCloudSprites(isMobile) {
-  const group = new THREE.Group();
-  const tex = createCloudSpriteTexture();
-  const specs = [
-    { pos: [-28, 14, -10], scale: [38, 15, 1], color: '#f3b699', opacity: 0.52 },
-    { pos: [30, 15, -26], scale: [44, 17, 1], color: '#eab09f', opacity: 0.48 },
-    { pos: [-34, 13, -52], scale: [46, 18, 1], color: '#d49ab2', opacity: 0.45 },
-    { pos: [32, 16, -74], scale: [44, 17, 1], color: '#f0b79e', opacity: 0.48 },
-    { pos: [-28, 14, -100], scale: [40, 16, 1], color: '#c894b8', opacity: 0.44 },
-    { pos: [28, 13, -124], scale: [46, 18, 1], color: '#f4b590', opacity: 0.46 },
-    { pos: [-14, 18, -152], scale: [50, 19, 1], color: '#e99e8a', opacity: 0.44 },
-    { pos: [20, 16, -168], scale: [48, 19, 1], color: '#d198b4', opacity: 0.42 },
-    { pos: [-42, 16, -30], scale: [40, 16, 1], color: '#c491b6', opacity: 0.38 },
-    { pos: [40, 12, -92], scale: [42, 16, 1], color: '#efa98a', opacity: 0.42 }
-  ];
-
-  const count = isMobile ? 4 : specs.length;
-  for (let i = 0; i < count; i++) {
-    const s = specs[i];
-    const mat = new THREE.SpriteMaterial({
-      map: tex,
-      color: s.color,
-      transparent: true,
-      opacity: s.opacity,
-      depthWrite: false
-    });
-    const sprite = new THREE.Sprite(mat);
-    sprite.position.set(...s.pos);
-    sprite.scale.set(...s.scale);
-    group.add(sprite);
-  }
-  return group;
-}
-
-// Procedural texture for building facade windows (~30% randomly lit warm/cool dots)
-function createCityWindowTexture() {
-  const size = 256;
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d');
-
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(0, 0, size, size);
-
-  const cols = 16;
-  const rows = 32;
-  const cellW = size / cols;
-  const cellH = size / rows;
-
-  for (let r = 1; r < rows - 1; r++) {
-    for (let col = 1; col < cols - 1; col++) {
-      if (Math.random() < 0.3) {
-        const isWarm = Math.random() < 0.68;
-        ctx.fillStyle = isWarm ? '#ffbe6b' : '#7ae2ff';
-        ctx.fillRect(col * cellW + 4, r * cellH + 2, cellW - 9, cellH - 4);
-      }
-    }
-  }
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function makeBuildingGeometry(repeatX, repeatY) {
-  const geo = new THREE.BoxGeometry(1, 1, 1);
-  const uv = geo.attributes.uv;
-  const norm = geo.attributes.normal;
-  for (let i = 0; i < uv.count; i++) {
-    // Keep rooftops unlit (normal.y > 0.5)
-    if (norm.getY(i) > 0.5) {
-      uv.setXY(i, 0, 0);
-    } else {
-      uv.setXY(i, uv.getX(i) * repeatX, uv.getY(i) * repeatY);
-    }
-  }
-  return geo;
-}
-
-// Dark ground + subtle glowing grid + runway-style approach lights + varied skyline + blinking tower beacons
-function buildLandscapeAndCity(curve, isMobile, glowTex) {
-  const group = new THREE.Group();
-  const groundY = -11.5;
-
-  // Dark matte ground plane (zero dark shadow streaks)
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(900, 900),
-    new THREE.MeshStandardMaterial({
-      color: '#070b17',
-      roughness: 0.94,
-      metalness: 0.08
-    })
-  );
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.set(0, groundY, -70);
-  if (!isMobile) ground.receiveShadow = true;
-  group.add(ground);
-
-  // Subtle glowing horizon grid
-  const grid = new THREE.GridHelper(360, 48, '#1b3a66', '#112240');
-  grid.position.set(0, groundY + 0.03, -65);
-  grid.material.transparent = true;
-  grid.material.opacity = 0.28;
-  group.add(grid);
-
-  // Runway-style glowing light lines & markers along the ground leading toward the gates
-  const runwayPointsL = [];
-  const runwayPointsR = [];
-  const markerPositions = [];
-  const samples = isMobile ? 48 : 84;
-  const up = new THREE.Vector3(0, 1, 0);
-
-  for (let i = 0; i <= samples; i++) {
-    const t = i / samples;
-    const pt = curve.getPointAt(t);
-    const tan = curve.getTangentAt(t);
-    const flatTan = new THREE.Vector3(tan.x, 0, tan.z).normalize();
-    const right = new THREE.Vector3().crossVectors(flatTan, up).normalize();
-
-    const halfWidth = 4.6;
-    const pL = new THREE.Vector3(pt.x, groundY + 0.06, pt.z).addScaledVector(right, -halfWidth);
-    const pR = new THREE.Vector3(pt.x, groundY + 0.06, pt.z).addScaledVector(right, halfWidth);
-    runwayPointsL.push(pL);
-    runwayPointsR.push(pR);
-
-    if (i % 3 === 0) {
-      markerPositions.push(pL.x, pL.y + 0.05, pL.z, pR.x, pR.y + 0.05, pR.z);
-    }
-  }
-
-  const railMat = new THREE.LineBasicMaterial({
-    color: '#26d6ff',
-    transparent: true,
-    opacity: 0.42
-  });
-  group.add(
-    new THREE.Line(new THREE.BufferGeometry().setFromPoints(runwayPointsL), railMat),
-    new THREE.Line(new THREE.BufferGeometry().setFromPoints(runwayPointsR), railMat)
-  );
-
-  const runwayDotGeo = new THREE.BufferGeometry();
-  runwayDotGeo.setAttribute('position', new THREE.Float32BufferAttribute(markerPositions, 3));
-  const runwayDots = new THREE.Points(
-    runwayDotGeo,
-    new THREE.PointsMaterial({
-      map: glowTex,
-      color: '#38bdf8',
-      size: isMobile ? 1.8 : 2.2,
-      sizeAttenuation: true,
-      transparent: true,
-      opacity: 0.85,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending
-    })
-  );
-  group.add(runwayDots);
-
-  // City Skyline (3 InstancedMesh tiers with procedural emissive window map)
-  const windowTex = createCityWindowTexture();
-
-  const makeTierMat = (baseColor) =>
-    new THREE.MeshStandardMaterial({
-      color: baseColor,
-      roughness: 0.85,
-      metalness: 0.15,
-      emissive: '#ffffff',
-      emissiveMap: windowTex,
-      emissiveIntensity: 1.15
-    });
-
-  const lowCount = isMobile ? 28 : 65;
-  const midCount = isMobile ? 22 : 50;
-  const tallCount = isMobile ? 8 : 16;
-
-  const lowMesh = new THREE.InstancedMesh(makeBuildingGeometry(1, 1), makeTierMat('#0b1020'), lowCount);
-  const midMesh = new THREE.InstancedMesh(makeBuildingGeometry(1.5, 2.2), makeTierMat('#0d1326'), midCount);
-  const tallMesh = new THREE.InstancedMesh(makeBuildingGeometry(2, 4), makeTierMat('#0f162c'), tallCount);
-
-  const dummy = new THREE.Object3D();
-  const beaconPositions = [];
-  const beaconPhases = [];
-
-  function sampleBuildingXY(minDistFromCorridor, maxSpreadZ) {
-    const side = Math.random();
-    let bx, bz;
-    if (side < 0.36) {
-      bx = -minDistFromCorridor - Math.random() * 140;
-      bz = 25 - Math.random() * maxSpreadZ;
-    } else if (side < 0.72) {
-      bx = minDistFromCorridor + Math.random() * 140;
-      bz = 25 - Math.random() * maxSpreadZ;
-    } else {
-      bx = (Math.random() - 0.5) * 340;
-      bz = -195 - Math.random() * 140;
-    }
-    return { bx, bz };
-  }
-
-  for (let i = 0; i < lowCount; i++) {
-    const { bx, bz } = sampleBuildingXY(56, 260);
-    const bw = 6 + Math.random() * 12;
-    const bd = 6 + Math.random() * 12;
-    const bh = 7 + Math.random() * 13;
-    dummy.position.set(bx, groundY + bh * 0.5, bz);
-    dummy.scale.set(bw, bh, bd);
-    dummy.updateMatrix();
-    lowMesh.setMatrixAt(i, dummy.matrix);
-  }
-
-  for (let i = 0; i < midCount; i++) {
-    const { bx, bz } = sampleBuildingXY(68, 280);
-    const bw = 5 + Math.random() * 9;
-    const bd = 5 + Math.random() * 9;
-    const bh = 20 + Math.random() * 18;
-    dummy.position.set(bx, groundY + bh * 0.5, bz);
-    dummy.scale.set(bw, bh, bd);
-    dummy.updateMatrix();
-    midMesh.setMatrixAt(i, dummy.matrix);
-  }
-
-  for (let i = 0; i < tallCount; i++) {
-    const { bx, bz } = sampleBuildingXY(82, 300);
-    const bw = 6 + Math.random() * 7;
-    const bd = 6 + Math.random() * 7;
-    const bh = 44 + Math.random() * 28;
-    dummy.position.set(bx, groundY + bh * 0.5, bz);
-    dummy.scale.set(bw, bh, bd);
-    dummy.updateMatrix();
-    tallMesh.setMatrixAt(i, dummy.matrix);
-
-    beaconPositions.push(bx, groundY + bh + 0.6, bz);
-    beaconPhases.push(Math.random() * Math.PI * 2);
-  }
-
-  lowMesh.instanceMatrix.needsUpdate = true;
-  midMesh.instanceMatrix.needsUpdate = true;
-  tallMesh.instanceMatrix.needsUpdate = true;
-  group.add(lowMesh, midMesh, tallMesh);
-
-  // Red blinking aircraft warning lights on rooftops of tallest towers
-  const beaconCount = beaconPhases.length;
-  const beaconColors = new Float32Array(beaconCount * 3);
-  const beaconGeo = new THREE.BufferGeometry();
-  beaconGeo.setAttribute('position', new THREE.Float32BufferAttribute(beaconPositions, 3));
-  beaconGeo.setAttribute('color', new THREE.BufferAttribute(beaconColors, 3));
-
-  const beaconPoints = new THREE.Points(
-    beaconGeo,
-    new THREE.PointsMaterial({
-      map: glowTex,
-      size: isMobile ? 5.5 : 6.0,
-      sizeAttenuation: true,
-      vertexColors: true,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending
-    })
-  );
-  group.add(beaconPoints);
-
-  function updateBeacons(elapsed) {
-    const colAttr = beaconGeo.attributes.color;
-    for (let i = 0; i < beaconCount; i++) {
-      const wave = Math.sin(elapsed * 3.1 + beaconPhases[i]);
-      const intensity = wave > 0.15 ? 2.4 : 0.15;
-      colAttr.setXYZ(i, intensity, 0.08 * intensity, 0.1 * intensity);
-    }
-    colAttr.needsUpdate = true;
-  }
-
-  return { group, updateBeacons };
-}
-
-// Neon racing gate: clean single glowing ring (no offset black duplicate), thinner posts with base lights
-function buildNeonGate(index) {
+// Brushed-metal / carbon racing gate reflecting the real HDRI sky + vibrant 60fps RGB LED & additive halo
+function buildRacingGate(index, pos, groundY, haloTex) {
   const gate = new THREE.Group();
 
-  const postMat = new THREE.MeshStandardMaterial({
-    color: '#131932',
-    roughness: 0.45,
-    metalness: 0.65
+  const frameMat = new THREE.MeshStandardMaterial({
+    color: '#1e2433',
+    roughness: 0.28,
+    metalness: 0.78
   });
 
-  const baseColor = new THREE.Color(index % 2 === 0 ? '#ff2aa8' : '#26d6ff');
-  const ringMat = new THREE.MeshStandardMaterial({
+  const accentHex = index % 2 === 0 ? '#ff2aa8' : '#26d6ff';
+  const baseColor = new THREE.Color(accentHex);
+  const ledMat = new THREE.MeshStandardMaterial({
     color: baseColor,
     emissive: baseColor,
-    emissiveIntensity: 2.1,
-    roughness: 0.2,
-    metalness: 0.1,
-    toneMapped: false
+    emissiveIntensity: 1.45,
+    roughness: 0.18
   });
 
-  // Single clean glowing neon ring
-  const neonRing = new THREE.Mesh(new THREE.TorusGeometry(4.15, 0.13, 16, 56), ringMat);
-  gate.add(neonRing);
+  const outerArch = new THREE.Mesh(new THREE.TorusGeometry(4.2, 0.13, 14, 56), frameMat);
+  const innerStrip = new THREE.Mesh(new THREE.TorusGeometry(4.06, 0.08, 12, 56), ledMat);
 
-  // Thinner sleek posts with small glowing light collars at ground base
-  const baseLightMat = new THREE.MeshStandardMaterial({
+  // Soft additive RGB halo ring (zero post-processing cost, crisp 60fps glow)
+  const haloMat = new THREE.MeshBasicMaterial({
     color: baseColor,
-    emissive: baseColor,
-    emissiveIntensity: 1.6,
-    toneMapped: false
+    transparent: true,
+    opacity: 0.32,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
   });
+  const haloRing = new THREE.Mesh(new THREE.RingGeometry(3.82, 4.36, 56), haloMat);
+  gate.add(outerArch, innerStrip, haloRing);
 
-  [-4.15, 4.15].forEach((x) => {
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 16.5, 10), postMat);
-    post.position.set(x, -8.25, 0);
+  [-4.2, 4.2].forEach((x) => {
+    const h = pos.y - groundY;
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, h, 10), frameMat);
+    post.position.set(x, -h * 0.5, 0);
     gate.add(post);
 
-    const baseLamp = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), baseLightMat);
-    baseLamp.position.set(x, -16.2, 0);
-    gate.add(baseLamp);
+    const baseCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 0.25, 12), frameMat);
+    baseCollar.position.set(x, -h + 0.12, 0);
+    gate.add(baseCollar);
+
+    const baseGlow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: haloTex,
+        color: baseColor,
+        transparent: true,
+        opacity: 0.65,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    baseGlow.position.set(x, -h + 0.28, 0);
+    baseGlow.scale.set(1.3, 1.3, 1);
+    gate.add(baseGlow);
   });
 
   gate.userData = {
     index,
-    neonRing,
-    ringMat,
+    innerStrip,
+    haloRing,
+    haloMat,
+    ledMat,
     baseColor,
     pulseStrength: 0
   };
   return gate;
 }
 
-function buildLandingPad(pos, receiveShadows) {
+function buildLandingPad(pos) {
   const pad = new THREE.Group();
   pad.position.set(pos.x, pos.y - 0.34, pos.z);
 
   const base = new THREE.Mesh(
     new THREE.CylinderGeometry(4.8, 5.5, 0.5, 32),
-    new THREE.MeshStandardMaterial({ color: '#141932', roughness: 0.5, metalness: 0.45 })
+    new THREE.MeshStandardMaterial({ color: '#1e2433', roughness: 0.42, metalness: 0.58 })
   );
   base.position.y = -0.25;
-  if (receiveShadows) base.receiveShadow = true;
   pad.add(base);
 
-  const outerNeon = new THREE.Mesh(
-    new THREE.TorusGeometry(4.0, 0.1, 10, 48),
+  const outerTrim = new THREE.Mesh(
+    new THREE.TorusGeometry(4.0, 0.065, 10, 48),
     new THREE.MeshStandardMaterial({
-      color: '#ff2aa8',
-      emissive: '#ff2aa8',
-      emissiveIntensity: 1.4,
-      toneMapped: true
+      color: '#d946ef',
+      emissive: '#d946ef',
+      emissiveIntensity: 0.6,
+      roughness: 0.3
     })
   );
-  outerNeon.rotation.x = Math.PI / 2;
-  outerNeon.position.y = 0.03;
-  pad.add(outerNeon);
+  outerTrim.rotation.x = Math.PI / 2;
+  outerTrim.position.y = 0.03;
+  pad.add(outerTrim);
 
   const innerDisc = new THREE.Mesh(
-    new THREE.CircleGeometry(3.75, 32),
-    new THREE.MeshStandardMaterial({ color: '#1a2140', roughness: 0.68 })
+    new THREE.CircleGeometry(3.85, 32),
+    new THREE.MeshStandardMaterial({ color: '#242b3d', roughness: 0.68, metalness: 0.15 })
   );
   innerDisc.rotation.x = -Math.PI / 2;
   innerDisc.position.y = 0.01;
-  if (receiveShadows) innerDisc.receiveShadow = true;
   pad.add(innerDisc);
 
   const hMat = new THREE.MeshStandardMaterial({
-    color: '#26d6ff',
-    emissive: '#0e6a85',
-    emissiveIntensity: 0.65,
-    roughness: 0.38
+    color: '#7dd3fc',
+    emissive: '#0c4a6e',
+    emissiveIntensity: 0.25,
+    roughness: 0.48
   });
-  const leftBar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.04, 2.3), hMat);
-  leftBar.position.set(-0.82, 0.03, 0);
-  const rightBar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.04, 2.3), hMat);
-  rightBar.position.set(0.82, 0.03, 0);
-  const crossBar = new THREE.Mesh(new THREE.BoxGeometry(1.64, 0.04, 0.32), hMat);
-  crossBar.position.set(0, 0.03, 0);
+  const leftBar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.03, 2.3), hMat);
+  leftBar.position.set(-0.82, 0.025, 0);
+  const rightBar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.03, 2.3), hMat);
+  rightBar.position.set(0.82, 0.025, 0);
+  const crossBar = new THREE.Mesh(new THREE.BoxGeometry(1.64, 0.03, 0.32), hMat);
+  crossBar.position.set(0, 0.025, 0);
   pad.add(leftBar, rightBar, crossBar);
 
   return pad;
 }
 
-// Prepare loaded CC-BY 3.0 GLB drone: scale to ~20-25% screen width, center around (0,0,0), raise roughness & center rotors
-function prepareLoadedDrone(gltf, castShadows) {
+// Style the CC-BY 3.0 GLB drone with realistic metallic carbon finish & vibrant 60fps RGB LED halos
+function prepareLoadedDrone(gltf, cyanGlowTex, pinkGlowTex) {
   const model = gltf.scene;
   const rotors = [];
   const rotorDirs = {
@@ -541,20 +244,29 @@ function prepareLoadedDrone(gltf, castShadows) {
     Rotor_BR: 1
   };
 
+  const cyanHubMat = new THREE.MeshStandardMaterial({
+    color: '#38bdf8',
+    emissive: '#38bdf8',
+    emissiveIntensity: 1.65,
+    roughness: 0.2,
+    metalness: 0.4
+  });
+  const blurMat = new THREE.MeshBasicMaterial({
+    color: '#cbd5e1',
+    transparent: true,
+    opacity: 0.18,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+
   model.traverse((obj) => {
     if (!obj.isMesh) return;
 
-    if (castShadows) {
-      obj.castShadow = true;
-      obj.receiveShadow = true;
-    }
-
-    // Slightly raise roughness and albedo so dark rear surfaces read well under fill/rim lighting
     if (obj.material) {
       obj.material = obj.material.clone();
-      obj.material.roughness = Math.max(obj.material.roughness ?? 0.45, 0.58);
-      obj.material.metalness = Math.min(obj.material.metalness ?? 0.25, 0.25);
-      obj.material.color.multiplyScalar(1.22);
+      obj.material.color.set('#2a3140');
+      obj.material.roughness = 0.42;
+      obj.material.metalness = 0.55;
     }
 
     if (obj.name.startsWith('Rotor_')) {
@@ -564,11 +276,35 @@ function prepareLoadedDrone(gltf, castShadows) {
       obj.geometry.translate(-center.x, -center.y, -center.z);
       obj.position.add(center);
       obj.userData.spinDir = rotorDirs[obj.name] ?? 1;
+
+      const hubCap = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.024, 0.014, 12), cyanHubMat);
+      hubCap.position.y = 0.004;
+      obj.add(hubCap);
+
+      // Additive cyan RGB halo sprite on each motor hub
+      const hubGlow = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: cyanGlowTex,
+          color: '#38bdf8',
+          transparent: true,
+          opacity: 0.85,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        })
+      );
+      hubGlow.position.y = 0.012;
+      hubGlow.scale.set(0.11, 0.11, 1);
+      obj.add(hubGlow);
+
+      const blurRing = new THREE.Mesh(new THREE.RingGeometry(0.032, 0.132, 24), blurMat);
+      blurRing.rotation.x = -Math.PI / 2;
+      blurRing.position.y = 0.001;
+      obj.add(blurRing);
+
       rotors.push(obj);
     }
   });
 
-  // Scale to 2.85 (~1.63m wingspan -> ~20-23% of 1920x1080 width)
   model.scale.setScalar(2.85);
   model.updateMatrixWorld(true);
 
@@ -579,7 +315,33 @@ function prepareLoadedDrone(gltf, castShadows) {
 
   const container = new THREE.Group();
   container.add(model);
-  return { container, rotors };
+
+  const accentLedMat = new THREE.MeshStandardMaterial({
+    color: '#ff2aa8',
+    emissive: '#ff2aa8',
+    emissiveIntensity: 1.75
+  });
+  [-0.22, 0.22].forEach((x) => {
+    const ledStrip = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.026, 0.16), accentLedMat);
+    ledStrip.position.set(x, -0.02, 0.18);
+    container.add(ledStrip);
+
+    const cheekGlow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: pinkGlowTex,
+        color: '#ff2aa8',
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    cheekGlow.position.set(x, -0.02, 0.22);
+    cheekGlow.scale.set(0.32, 0.32, 1);
+    container.add(cheekGlow);
+  });
+
+  return { container, rotors, blurMat };
 }
 
 export function createDroneScene(canvas, onModelError) {
@@ -593,13 +355,31 @@ export function createDroneScene(canvas, onModelError) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 2));
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
-  renderer.shadowMap.enabled = !isMobile;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMappingExposure = 0.92;
 
   const scene = new THREE.Scene();
-  // Sunset-tinted distance fog matching the lower horizon
-  scene.fog = new THREE.FogExp2('#8c493e', isMobile ? 0.0046 : 0.0038);
+  // Fallback background while HDRI loads
+  scene.background = new THREE.Color('#4d5e73');
+  scene.backgroundBlurriness = 0.025;
+  scene.backgroundIntensity = 0.85;
+  scene.environmentIntensity = 1.05;
+
+  // Load real CC0 360° sunset park HDRI ("autumn_park_2k.hdr" from Poly Haven)
+  const rgbeLoader = new RGBELoader();
+  rgbeLoader.load(
+    '/env/autumn_park_2k.hdr',
+    (hdrTex) => {
+      hdrTex.mapping = THREE.EquirectangularReflectionMapping;
+      scene.background = hdrTex;
+      scene.environment = hdrTex;
+      scene.backgroundRotation.y = Math.PI * 0.65;
+      scene.environmentRotation.y = Math.PI * 0.65;
+    },
+    undefined,
+    (err) => {
+      console.error('Failed to load /env/autumn_park_2k.hdr', err);
+    }
+  );
 
   const camera = new THREE.PerspectiveCamera(
     isMobile ? 58 : 48,
@@ -608,119 +388,77 @@ export function createDroneScene(canvas, onModelError) {
     850
   );
 
-  // Post-processing with UnrealBloomPass (reduced on mobile)
-  const composer = new EffectComposer(renderer);
-  composer.addPass(new RenderPass(scene, camera));
-
-  const bloomPass = new UnrealBloomPass(
-    new THREE.Vector2(window.innerWidth, window.innerHeight),
-    isMobile ? 0.28 : 0.65,
-    isMobile ? 0.25 : 0.44,
-    isMobile ? 0.9 : 0.86
-  );
-  composer.addPass(bloomPass);
-  composer.addPass(new OutputPass());
-
-  // Dusk sky & ambient lighting
-  const hemiLight = new THREE.HemisphereLight('#6b85c9', '#3b202e', 1.05);
+  // Subtle fill + rim lighting complementing the HDRI IBL
+  const hemiLight = new THREE.HemisphereLight('#b6c8e0', '#3d4a36', 0.55);
   scene.add(hemiLight);
 
-  const sunsetLight = new THREE.DirectionalLight('#ff9a52', 1.65);
-  sunsetLight.position.set(22, 16, -65);
-  if (!isMobile) {
-    sunsetLight.castShadow = true;
-    sunsetLight.shadow.mapSize.set(1024, 1024);
-    sunsetLight.shadow.camera.near = 5;
-    sunsetLight.shadow.camera.far = 260;
-    sunsetLight.shadow.camera.left = -45;
-    sunsetLight.shadow.camera.right = 45;
-    sunsetLight.shadow.camera.top = 45;
-    sunsetLight.shadow.camera.bottom = -45;
-  }
-  scene.add(sunsetLight);
+  const sunLight = new THREE.DirectionalLight('#ffd19e', 1.15);
+  sunLight.position.set(24, 24, -65);
+  scene.add(sunLight);
 
-  // 1. Soft warm-white fill light near the camera to keep the drone's back readable
-  const cameraFillLight = new THREE.PointLight('#ffebd8', 1.55, 22, 1.4);
+  const cameraFillLight = new THREE.PointLight('#ffe8d8', 1.25, 22, 1.4);
   scene.add(cameraFillLight);
 
-  // Drone root
   const droneRoot = new THREE.Group();
   scene.add(droneRoot);
 
-  // 2. Cool cyan rim light from above and behind the drone to outline its silhouette
-  const droneRimLight = new THREE.DirectionalLight('#5eead4', 1.75);
-  droneRimLight.color.set('#5ee2ff');
+  const droneRimLight = new THREE.DirectionalLight('#7dd3fc', 1.35);
   droneRimLight.target = droneRoot;
   scene.add(droneRimLight);
 
-  // Sky, stars, soft translucent cloud sprites
-  const glowTex = createCircleGlowTexture();
-  const sky = buildDuskSkyDome(isMobile);
-  scene.add(sky);
-
-  const stars = buildStars(isMobile, glowTex);
-  scene.add(stars);
-
-  const clouds = buildSoftCloudSprites(isMobile);
-  scene.add(clouds);
-
-  // Curved flight path through the exact center of 5 gates ending on the landing pad
   const curve = new THREE.CatmullRomCurve3(
     [
-      new THREE.Vector3(0, 3.2, 22),
-      new THREE.Vector3(2.2, 4.1, 8),
-      new THREE.Vector3(4.8, 5.0, -5),
-      new THREE.Vector3(7.4, 6.2, -19),
-      new THREE.Vector3(5.6, 7.0, -32),
-      new THREE.Vector3(0.8, 5.8, -47),
-      new THREE.Vector3(-4.2, 4.8, -60),
-      new THREE.Vector3(-7.4, 6.3, -75),
-      new THREE.Vector3(-4.8, 7.2, -88),
-      new THREE.Vector3(0.4, 5.3, -103),
-      new THREE.Vector3(2.8, 3.6, -116),
-      new THREE.Vector3(1.2, 0.8, -129),
-      new THREE.Vector3(0, -2.5, -138)
+      new THREE.Vector3(0, 3.4, 30),      // t = 0.00 (Home)
+      new THREE.Vector3(5.5, 4.8, 4),     // Gate 1 (~0.08)
+      new THREE.Vector3(11.5, 6.2, -22),  // Station 1 (About)
+      new THREE.Vector3(16.0, 8.0, -52),  // Gate 2 (~0.24)
+      new THREE.Vector3(11.0, 9.2, -80),  // Station 2 (Details)
+      new THREE.Vector3(1.5, 7.6, -110),  // Gate 3 (~0.40)
+      new THREE.Vector3(-9.5, 6.2, -138), // Station 3 (Prizes)
+      new THREE.Vector3(-16.0, 8.4, -168),// Gate 4 (~0.56)
+      new THREE.Vector3(-10.5, 9.6, -196),// Station 4 (Guidelines)
+      new THREE.Vector3(1.0, 7.0, -226),  // Gate 5 (~0.72)
+      new THREE.Vector3(6.5, 4.6, -252),  // Station 5 (Team)
+      new THREE.Vector3(2.8, 1.4, -274),  // Approach
+      new THREE.Vector3(0, -2.5, -290)    // t = 1.00 (Landing Pad / Register)
     ],
     false,
     'catmullrom',
     0.45
   );
 
-  const { group: landscape, updateBeacons } = buildLandscapeAndCity(curve, isMobile, glowTex);
-  scene.add(landscape);
+  const { group: grassField, groundY } = buildPbrGrassField(
+    curve,
+    isMobile,
+    renderer.capabilities.getMaxAnisotropy()
+  );
+  scene.add(grassField);
 
   const padEnd = curve.getPointAt(1);
-  const landingPad = buildLandingPad(padEnd, !isMobile);
-  scene.add(landingPad);
+  scene.add(buildLandingPad(padEnd));
+
+  const cyanGlowTex = createGlowSpriteTexture('rgba(224,247,255,0.95)', 'rgba(56,189,248,0.45)');
+  const pinkGlowTex = createGlowSpriteTexture('rgba(255,220,245,0.95)', 'rgba(255,42,168,0.45)');
 
   const gates = GATE_TS.map((t, i) => {
-    const gate = buildNeonGate(i);
     const pos = curve.getPointAt(t);
     const tangent = curve.getTangentAt(t);
+    const gate = buildRacingGate(i, pos, groundY, i % 2 === 0 ? pinkGlowTex : cyanGlowTex);
     gate.position.copy(pos);
     gate.lookAt(pos.clone().add(tangent));
-    // Place base lamp positions cleanly on ground y = -11.5
-    gate.children.forEach((child) => {
-      if (child.geometry?.type === 'SphereGeometry') {
-        child.position.y = -11.5 - pos.y + 0.22;
-      } else if (child.geometry?.type === 'CylinderGeometry') {
-        const h = pos.y - -11.5;
-        child.scale.y = Math.max(0.2, h / 16.5);
-        child.position.y = -h * 0.5;
-      }
-    });
     scene.add(gate);
     return gate;
   });
 
-  // Load GLB drone
   let rotors = [];
+  let rotorBlurMat = null;
   const loader = new GLTFLoader();
   loader.load(
     '/models/drone.glb',
     (gltf) => {
-      const prepared = prepareLoadedDrone(gltf, !isMobile);
+      const prepared = prepareLoadedDrone(gltf, cyanGlowTex, pinkGlowTex);
       rotors = prepared.rotors;
+      rotorBlurMat = prepared.blurMat;
       droneRoot.add(prepared.container);
     },
     undefined,
@@ -731,14 +469,17 @@ export function createDroneScene(canvas, onModelError) {
   );
 
   const state = {
-    progress: 0,
-    prevProgress: 0,
+    targetProgress: 0,
+    smoothProgress: 0,
+    prevSmoothProgress: 0,
     smoothSpeed: 0,
     smoothBank: 0,
+    smoothPitch: 0,
     pointerX: 0,
     pointerY: 0,
     smoothPointerX: 0,
-    smoothPointerY: 0
+    smoothPointerY: 0,
+    camInitialized: false
   };
 
   const posVec = new THREE.Vector3();
@@ -747,10 +488,11 @@ export function createDroneScene(canvas, onModelError) {
   const nextTan = new THREE.Vector3();
   const rightVec = new THREE.Vector3();
   const upVec = new THREE.Vector3(0, 1, 0);
-  const camPos = new THREE.Vector3();
-  const lookTarget = new THREE.Vector3();
+  const desiredCamPos = new THREE.Vector3();
+  const desiredLook = new THREE.Vector3();
+  const currentLook = new THREE.Vector3();
   const turnCross = new THREE.Vector3();
-  const pulseFlashColor = new THREE.Color('#ffffff');
+  const pulseFlashColor = new THREE.Color('#f8fafc');
   const workingColor = new THREE.Color();
 
   function setPointer(nx, ny) {
@@ -759,48 +501,38 @@ export function createDroneScene(canvas, onModelError) {
   }
 
   function setProgress(t) {
-    const clamped = THREE.MathUtils.clamp(t, 0, 1);
-    const prev = state.progress;
-
-    GATE_TS.forEach((gt, i) => {
-      const crossedForward = prev < gt && clamped >= gt;
-      const crossedBackward = prev > gt && clamped <= gt;
-      if (crossedForward || crossedBackward) {
-        gates[i].userData.pulseStrength = 1.0;
-      }
-    });
-
-    state.prevProgress = prev;
-    state.progress = clamped;
+    state.targetProgress = THREE.MathUtils.clamp(t, 0, 1);
   }
 
   function resize() {
     isMobile = window.matchMedia('(max-width: 768px)').matches;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 2));
     renderer.setSize(window.innerWidth, window.innerHeight, false);
-    composer.setSize(window.innerWidth, window.innerHeight);
-
-    bloomPass.strength = isMobile ? 0.28 : 0.65;
-    bloomPass.radius = isMobile ? 0.25 : 0.44;
-    bloomPass.threshold = isMobile ? 0.9 : 0.86;
-
     camera.fov = isMobile ? 58 : 48;
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
   }
 
   function update(elapsed, delta) {
-    const t = state.progress;
+    const prevT = state.smoothProgress;
+    state.smoothProgress = THREE.MathUtils.damp(state.smoothProgress, state.targetProgress, 4.4, delta);
+    const t = state.smoothProgress;
+
+    GATE_TS.forEach((gt, i) => {
+      if ((prevT < gt && t >= gt) || (prevT > gt && t <= gt)) {
+        gates[i].userData.pulseStrength = 1.0;
+      }
+    });
+
     const landedFactor = THREE.MathUtils.smoothstep(t, 0.96, 1.0);
 
-    // Spinning propellers
     const propSpeed = THREE.MathUtils.lerp(28, 3.6, landedFactor);
     rotors.forEach((rotor) => {
       rotor.rotation.y += rotor.userData.spinDir * propSpeed * delta;
     });
-
-    // Blinking red tower beacons
-    updateBeacons(elapsed);
+    if (rotorBlurMat) {
+      rotorBlurMat.opacity = THREE.MathUtils.lerp(0.18, 0.03, landedFactor);
+    }
 
     curve.getPointAt(t, posVec);
     curve.getTangentAt(t, tanVec).normalize();
@@ -810,49 +542,47 @@ export function createDroneScene(canvas, onModelError) {
     curve.getTangentAt(tBack, prevTan).normalize();
     curve.getTangentAt(tFwd, nextTan).normalize();
 
-    // Scroll speed for pitch when moving
-    const rawVelocity = (t - state.prevProgress) / Math.max(delta, 0.008);
-    state.prevProgress = t;
-    state.smoothSpeed = THREE.MathUtils.lerp(
+    const rawVelocity = (t - state.prevSmoothProgress) / Math.max(delta, 0.008);
+    state.prevSmoothProgress = t;
+    state.smoothSpeed = THREE.MathUtils.damp(
       state.smoothSpeed,
       THREE.MathUtils.clamp(rawVelocity, -1.5, 1.5),
-      0.14
+      9.0,
+      delta
     );
 
-    // Curve turn banking clamped strictly to ±20° roll
     turnCross.crossVectors(prevTan, nextTan);
     const signedTurn = turnCross.y;
     const motionMagnitude = Math.min(1, Math.abs(state.smoothSpeed) * 2.2 + 0.25);
-    const targetBank = THREE.MathUtils.clamp(-signedTurn * 9.0 * motionMagnitude, -MAX_ROLL_RAD, MAX_ROLL_RAD);
-    state.smoothBank = THREE.MathUtils.lerp(state.smoothBank, targetBank, 0.12);
+    const targetBank = THREE.MathUtils.clamp(-signedTurn * 8.5 * motionMagnitude, -MAX_ROLL_RAD, MAX_ROLL_RAD);
+    state.smoothBank = THREE.MathUtils.damp(state.smoothBank, targetBank, 7.0, delta);
 
-    // Small idle hover bob (2.5 cm up and down)
     const hoverAmp = (1 - landedFactor) * 0.025;
-    const hoverY = Math.sin(elapsed * 2.6) * hoverAmp;
+    const hoverY = (Math.sin(elapsed * 2.4) * 0.7 + Math.sin(elapsed * 4.1) * 0.3) * hoverAmp;
 
     droneRoot.position.set(posVec.x, posVec.y + hoverY, posVec.z);
-
-    // Drone always faces forward (+Z) along the flight curve
     droneRoot.lookAt(posVec.clone().add(tanVec));
 
-    // Home cursor tilt (roll & pitch clamped, no sideways yaw)
-    state.smoothPointerX = THREE.MathUtils.lerp(state.smoothPointerX, state.pointerX, 0.08);
-    state.smoothPointerY = THREE.MathUtils.lerp(state.smoothPointerY, state.pointerY, 0.08);
+    state.smoothPointerX = THREE.MathUtils.damp(state.smoothPointerX, state.pointerX, 6.0, delta);
+    state.smoothPointerY = THREE.MathUtils.damp(state.smoothPointerY, state.pointerY, 6.0, delta);
     const homeTiltWeight = 1 - THREE.MathUtils.smoothstep(t, 0.01, 0.07);
 
-    const forwardPitch =
-      Math.abs(state.smoothSpeed) * 0.15 * (1 - landedFactor) +
-      (1 - landedFactor) * 0.045;
-    const cursorPitch = homeTiltWeight * state.smoothPointerY * 0.12;
-    const cursorRoll = homeTiltWeight * -state.smoothPointerX * 0.22;
+    const targetPitch =
+      Math.abs(state.smoothSpeed) * 0.14 * (1 - landedFactor) +
+      (1 - landedFactor) * 0.04 +
+      homeTiltWeight * state.smoothPointerY * 0.12;
+    state.smoothPitch = THREE.MathUtils.damp(state.smoothPitch, targetPitch, 8.0, delta);
 
-    const finalPitch = THREE.MathUtils.clamp(forwardPitch + cursorPitch, -MAX_PITCH_RAD, MAX_PITCH_RAD);
-    const finalRoll = THREE.MathUtils.clamp(state.smoothBank + cursorRoll, -MAX_ROLL_RAD, MAX_ROLL_RAD);
+    const finalPitch = THREE.MathUtils.clamp(state.smoothPitch, -MAX_PITCH_RAD, MAX_PITCH_RAD);
+    const finalRoll = THREE.MathUtils.clamp(
+      state.smoothBank + homeTiltWeight * -state.smoothPointerX * 0.22,
+      -MAX_ROLL_RAD,
+      MAX_ROLL_RAD
+    );
 
     droneRoot.rotateX(finalPitch);
     droneRoot.rotateZ(finalRoll);
 
-    // Neon gate pulse when drone passes
     gates.forEach((gate, i) => {
       const ud = gate.userData;
       ud.pulseStrength = Math.max(0, ud.pulseStrength - delta * 1.9);
@@ -861,56 +591,60 @@ export function createDroneScene(canvas, onModelError) {
       const prox = 1 - THREE.MathUtils.smoothstep(dist, 0.01, 0.08);
       const pulseWave = Math.sin(ud.pulseStrength * Math.PI);
 
-      const scaleBoost = 1 + pulseWave * 0.13 + prox * 0.03;
-      ud.neonRing.scale.setScalar(scaleBoost);
-
-      ud.ringMat.emissiveIntensity = 1.95 + prox * 1.2 + pulseWave * 2.8;
-      workingColor.copy(ud.baseColor).lerp(pulseFlashColor, pulseWave * 0.55);
-      ud.ringMat.emissive.copy(workingColor);
+      const scaleBoost = 1 + pulseWave * 0.05;
+      ud.innerStrip.scale.setScalar(scaleBoost);
+      ud.haloRing.scale.setScalar(scaleBoost);
+      ud.haloMat.opacity = 0.28 + prox * 0.2 + pulseWave * 0.42;
+      ud.ledMat.emissiveIntensity = 1.35 + prox * 0.65 + pulseWave * 1.25;
+      workingColor.copy(ud.baseColor).lerp(pulseFlashColor, pulseWave * 0.4);
+      ud.ledMat.emissive.copy(workingColor);
     });
 
-    // Chase camera: always behind and slightly above, framing drone cleanly right of center
     rightVec.crossVectors(tanVec, upVec).normalize();
 
     if (isMobile) {
-      camPos
+      desiredCamPos
         .copy(posVec)
         .addScaledVector(tanVec, -5.6)
         .addScaledVector(upVec, 1.5)
         .addScaledVector(rightVec, -0.22);
 
-      lookTarget
+      desiredLook
         .copy(posVec)
         .addScaledVector(tanVec, 4.2)
         .addScaledVector(upVec, -1.55);
     } else {
-      camPos
+      desiredCamPos
         .copy(posVec)
         .addScaledVector(tanVec, -4.8)
         .addScaledVector(upVec, 1.25)
         .addScaledVector(rightVec, -0.55);
 
-      lookTarget
+      desiredLook
         .copy(posVec)
         .addScaledVector(tanVec, 5.0)
         .addScaledVector(rightVec, -1.65)
         .addScaledVector(upVec, -0.05);
     }
 
-    camera.position.copy(camPos);
-    camera.lookAt(lookTarget);
+    if (!state.camInitialized) {
+      camera.position.copy(desiredCamPos);
+      currentLook.copy(desiredLook);
+      state.camInitialized = true;
+    } else {
+      const camAlpha = 1 - Math.exp(-9.5 * delta);
+      camera.position.lerp(desiredCamPos, camAlpha);
+      currentLook.lerp(desiredLook, camAlpha);
+    }
+    camera.lookAt(currentLook);
 
-    // Position soft camera fill light near camera & cyan rim light above and behind the drone
-    cameraFillLight.position.copy(camPos).addScaledVector(upVec, 0.35);
+    cameraFillLight.position.copy(camera.position).addScaledVector(upVec, 0.35);
     droneRimLight.position
       .copy(posVec)
       .addScaledVector(tanVec, -4.5)
       .addScaledVector(upVec, 5.2);
 
-    sky.position.copy(camera.position);
-    stars.position.copy(camera.position);
-
-    composer.render();
+    renderer.render(scene, camera);
   }
 
   return {
